@@ -30,6 +30,11 @@ public final class ConversionBridge {
     public static String getVersion() { return BuildInfo.VERSION; }
 
     @JSExport
+    public static String getTeaVMVersion() {
+        return BuildInfo.TEAVM_VERSION;
+    }
+
+    @JSExport
     public static boolean initialize() {
         lastError = "";
         try {

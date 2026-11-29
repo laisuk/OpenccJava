@@ -92,6 +92,7 @@ export function createAdapter(loaders = {}) {
         },
         resetDictionaries: config => call('resetDictionaries', config),
         getVersion: () => call('getVersion'),
+        getTeaVMVersion: () => call('getTeaVMVersion'),
         getSupportedConfigs: () => Array.from(call('getSupportedConfigs')),
         isValidConfig: config => call('isValidConfig', config),
         normalizeCompatExtended: text => call('normalizeCompatExtended', text),

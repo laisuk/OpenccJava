@@ -171,10 +171,10 @@ try {
     document.getElementById("deTofuBtn").disabled = false;
 
     const runtime = cc.getBackend() === "wasm"
-        ? "TeaVM WebAssembly GC"
-        : "TeaVM JavaScript";
+        ? "WebAssembly GC"
+        : "JavaScript";
     document.getElementById("backendStatus").textContent =
-        `Java Runtime: ${runtime}. ${cc.getBackendNotice()}`;
+        `Java Runtime: TeaVM ${cc.getTeaVMVersion()} · ${runtime}. ${cc.getBackendNotice()}`;
     out.textContent =
         `OpenccJava v${cc.getVersion()} loaded. (${configs.length} configs available)`;
     document.documentElement.dataset.ready = 'true';
