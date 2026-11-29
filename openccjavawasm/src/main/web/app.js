@@ -1,8 +1,8 @@
 import {createDictionaryUI} from "./dictionaries.js";
 import ccAdapter from "./openccJavaAdapter.js";
-import {EditorState} from "https://esm.sh/@codemirror/state";
+import {Annotation, EditorState, StateField} from "https://esm.sh/@codemirror/state";
 import {EditorView, keymap, lineNumbers} from "https://esm.sh/@codemirror/view";
-import {defaultKeymap, history, historyKeymap} from "https://esm.sh/@codemirror/commands";
+import {defaultKeymap, history, historyKeymap, isolateHistory} from "https://esm.sh/@codemirror/commands";
 import {detectCjkEncoding} from "./cjkEncodingDetector.js";
 
 const configInput = document.getElementById("config");
@@ -63,7 +63,6 @@ let outputDownloadUrl = null;
 
 let openedTextFileName = "";
 let openedTextFileBytes = null;
-let preserveOpenedTextFile = false;
 
 function clearOpenedTextFile() {
     openedTextFileName = "";
@@ -71,21 +70,64 @@ function clearOpenedTextFile() {
     openedFileName.textContent = "";
 }
 
-const editorLeft = createEditor(
-    document.getElementById("editor-left"),
-    "汉字转换测试",
-    false,
-    () => {
-        if (!preserveOpenedTextFile) {
-            clearOpenedTextFile();
+function countCodePoints(doc, from = 0, to = doc.length) {
+    let count = to - from;
+    if (!count) return 0;
+
+    // Text's iterator yields chunks within lines and standalone line breaks.
+    const cursor = doc.iterRange(from, to);
+    while (!cursor.next().done) {
+        const {value, lineBreak} = cursor;
+        if (lineBreak) continue;
+        for (let i = 0; i < value.length - 1; i++) {
+            if (value.codePointAt(i) > 0xffff) {
+                count--;
+                i++;
+            }
         }
     }
+    return count;
+}
+
+function pairCrosses(doc, pos) {
+    return pos > 0 && pos < doc.length && doc.sliceString(pos - 1, pos + 1).codePointAt(0) > 0xffff ? 1 : 0;
+}
+
+function countChangedRange(doc, from, to) {
+    // Include pairs crossing an edge, even for an empty insertion/deletion range.
+    return countCodePoints(doc, from, to) - pairCrosses(doc, from) -
+        (from === to ? 0 : pairCrosses(doc, to));
+}
+
+const replacementCount = Annotation.define();
+const codePointCount = StateField.define({
+    create: state => countCodePoints(state.doc),
+    update(count, transaction) {
+        if (!transaction.docChanged) return count;
+        const preparedCount = transaction.annotation(replacementCount);
+        if (preparedCount !== undefined) return preparedCount;
+
+        const previous = transaction.startState.doc;
+        const current = transaction.newDoc;
+        let updated = count;
+        transaction.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+            const removed = fromA === 0 && toA === previous.length
+                ? count : countChangedRange(previous, fromA, toA);
+            updated += countChangedRange(current, fromB, toB) - removed;
+        });
+        return updated;
+    }
+});
+
+const inputCount = document.getElementById("inputCount");
+const outputCount = document.getElementById("outputCount");
+const inputExtensions = editorExtensions(inputCount, false, clearOpenedTextFile);
+const editorLeft = createEditor(
+    document.getElementById("editor-left"), "汉字转换测试", inputExtensions, inputCount
 );
 
 const editorRight = createEditor(
-    document.getElementById("editor-right"),
-    "",
-    true
+    document.getElementById("editor-right"), "", editorExtensions(outputCount, true), outputCount
 );
 
 document.getElementById("deTofuBtn").disabled = true;
@@ -142,70 +184,90 @@ try {
     console.error(err);
 }
 
-function createEditor(parent, text, readOnly, onDocChanged = null) {
+function editorExtensions(counter, readOnly, onDocChanged) {
     const extensions = [
         lineNumbers(),
-        history(),
-        keymap.of([
-            ...defaultKeymap,
-            ...historyKeymap
-        ]),
+        codePointCount,
         EditorView.updateListener.of(update => {
-            if (update.docChanged) updateCounts();
+            if (update.docChanged) {
+                renderCount(counter, update.state);
+                onDocChanged?.();
+            }
         }),
         EditorView.lineWrapping,
         EditorView.editable.of(!readOnly),
-        EditorState.readOnly.of(readOnly)
+        EditorState.readOnly.of(readOnly),
+        keymap.of(readOnly ? defaultKeymap : [...defaultKeymap, ...historyKeymap])
     ];
 
-    if (onDocChanged) {
-        extensions.push(
-            EditorView.updateListener.of(update => {
-                if (update.docChanged) {
-                    onDocChanged();
-                }
-            })
-        );
+    if (!readOnly) {
+        extensions.push(history());
     }
+    return extensions;
+}
 
-    return new EditorView({
-        parent,
-        state: EditorState.create({
-            doc: text,
-            extensions
-        })
-    });
+function renderCount(counter, state) {
+    counter.textContent = state.field(codePointCount).toLocaleString();
+}
+
+function createEditor(parent, text, extensions, counter) {
+    const state = EditorState.create({doc: text, extensions});
+    renderCount(counter, state);
+    return new EditorView({parent, state});
 }
 
 function getEditorText(editor) {
     return editor.state.doc.toString();
 }
 
-function setEditorText(editor, text) {
+function setEditorText(editor, text, annotations) {
     editor.dispatch({
         changes: {
             from: 0,
             to: editor.state.doc.length,
             insert: text
-        }
+        },
+        annotations
     });
 }
 
-function setInputEditorText(text, preserveFileBytes = false) {
-    preserveOpenedTextFile = preserveFileBytes;
+function setInputEditorText(text) {
+    setEditorText(editorLeft, text, isolateHistory.of("full"));
+}
 
-    try {
-        setEditorText(editorLeft, text);
-    } finally {
-        preserveOpenedTextFile = false;
-    }
+function startInputSession(text) {
+    const state = EditorState.create({doc: text, extensions: inputExtensions});
+    editorLeft.setState(state);
+    renderCount(inputCount, state);
+    return state;
 }
 
 const textFile = document.getElementById("textFile");
 const textEncoding = document.getElementById("textEncoding");
 
-function decodeTextBytes(bytes, encoding) {
-    return new TextDecoder(encoding, {fatal: false}).decode(bytes);
+function decodeTextBytes(bytes, encoding, fatal = false) {
+    if (encoding !== "utf-32le" && encoding !== "utf-32be") {
+        return new TextDecoder(encoding, {fatal}).decode(bytes);
+    }
+
+    const littleEndian = encoding === "utf-32le";
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let offset = data.byteLength >= 4 && data.getUint32(0, littleEndian) === 0xfeff ? 4 : 0;
+    let text = "";
+    for (; offset + 4 <= data.byteLength; offset += 4) {
+        const codePoint = data.getUint32(offset, littleEndian);
+        if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+            if (fatal) throw new Error("Invalid UTF-32 code point");
+            text += "\ufffd";
+        } else {
+            text += String.fromCodePoint(codePoint);
+        }
+    }
+    if (offset !== data.byteLength) {
+        if (fatal) throw new Error("Incomplete UTF-32 code point");
+        text += "\ufffd";
+    }
+    return text;
 }
 
 function refreshOpenedTextFile() {
@@ -215,12 +277,13 @@ function refreshOpenedTextFile() {
 
     try {
         const text = decodeTextBytes(openedTextFileBytes, textEncoding.value);
-        setInputEditorText(text, true);
-        editorLeft.focus();
+        const state = startInputSession(text);
+        // Default CodeMirror line splitting collapses CRLF to one LF.
+        const rawCount = state.field(codePointCount) + text.length - state.doc.length;
 
         out.textContent =
             `Opened ${openedTextFileName} as ${textEncoding.options[textEncoding.selectedIndex].text} ` +
-            `(${Array.from(text).length.toLocaleString()} characters).`;
+            `(${rawCount.toLocaleString()} characters).`;
     } catch (err) {
         out.textContent =
             `Failed to decode file as ${textEncoding.value}: ${err instanceof Error ? err.message : err}`;
@@ -239,8 +302,8 @@ textFile.addEventListener("change", async () => {
     }
 
     try {
-        openedTextFileName = file.name;
         openedTextFileBytes = new Uint8Array(await file.arrayBuffer());
+        openedTextFileName = file.name;
 
         const detected = detectCjkEncoding(openedTextFileBytes);
         if (detected.detected) {
@@ -427,7 +490,7 @@ async function convertOfficeFile(file) {
                 if (!detected.detected) throw new Error('Could not detect text encoding. Select an encoding and disable auto-detection.');
                 encoding = detected.encoding;
             }
-            const text = new TextDecoder(encoding, {fatal: true}).decode(inputBytes);
+            const text = decodeTextBytes(inputBytes, encoding, true);
             const converted = cc.convert(text, config, punctuation);
             outputBytes = new TextEncoder().encode(converted);
         } else {
@@ -608,9 +671,9 @@ document.getElementById("gbMojibakeBtn").onclick = () => {
 };
 
 document.getElementById("clearInputBtn").onclick = () => {
-    setInputEditorText("");
+    startInputSession("");
+    clearOpenedTextFile();
     textEncoding.value = "utf-8";
-    // editorLeft.focus();
     out.textContent = "Input cleared.";
 };
 
@@ -666,8 +729,10 @@ document.getElementById("btn").onclick = () => {
     const converted = cc.convert(text, configInput.value, punctuation);
     const conversionMs = performance.now() - startTime;
 
-    const inputCharCount = Array.from(text).length;
-    const outputCharCount = Array.from(converted).length;
+    const inputCharCount = editorLeft.state.field(codePointCount);
+    const outputDoc = editorRight.state.toText(converted);
+    const outputDocCount = countCodePoints(outputDoc);
+    const outputCharCount = outputDocCount + converted.length - outputDoc.length;
 
     const check =
         cc.zhoCheck(converted);
@@ -694,17 +759,11 @@ document.getElementById("btn").onclick = () => {
     // Let the browser paint the status first, then update CodeMirror.
     // This keeps the UI responsive when replacing very large documents.
     requestAnimationFrame(() => {
-        setEditorText(editorRight, converted);
+        setEditorText(editorRight, outputDoc, replacementCount.of(outputDocCount));
         clearOutputDownload();
     });
 };
 
-function updateCounts() {
-    document.getElementById('inputCount').textContent = Array.from(getEditorText(editorLeft)).length.toLocaleString();
-    document.getElementById('outputCount').textContent = Array.from(getEditorText(editorRight)).length.toLocaleString();
-}
-
-updateCounts();
 // Export UI operations for the local browser integration harness.
 export {editorLeft, editorRight, setInputEditorText, getEditorText, setEditorText, repairGbMojibake, convertOfficeFile};
 // Engine errors, including Java auxiliary-operation failures, remain visible.

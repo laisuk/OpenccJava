@@ -3,6 +3,7 @@ import adapter, {createAdapter} from './openccJavaAdapter.js';
 import {editorLeft, editorRight, setInputEditorText, getEditorText, setEditorText,
     repairGbMojibake, convertOfficeFile} from './app.js';
 import {detectCjkEncoding} from './cjkEncodingDetector.js';
+import {undo, redo} from 'https://esm.sh/@codemirror/commands';
 
 const el = id => document.getElementById(id);
 let checks = 0;
@@ -49,35 +50,116 @@ try {
     setEditorText(editorRight, '骖𬴂🙂'); el('deTofuBtn').click();
     assert(getEditorText(editorRight) === '骖騑🙂', 'DeTofu UI');
     assert(el('outputCount').textContent === '3', 'Code point character counts');
+    assert(!undo(editorRight), 'Read-only output has no undo history');
+    assert(undo(editorLeft) && getEditorText(editorLeft) === '聼竒金鼖🙂' && redo(editorLeft), 'Normalization undo and redo');
     assert(adapter.zhoCheck('汉字转换测试') === 2 && adapter.zhoCheck('漢字轉換測試') === 1, 'Language detection');
     let clipboard = '汉字🙂';
     Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
         readText: async () => clipboard,
         writeText: async value => { clipboard = value; }
     }});
+    const beforePaste = getEditorText(editorLeft);
     el('pasteBtn').click(); await tick();
     assert(getEditorText(editorLeft) === clipboard, 'Paste handler (mock browser permission)');
+    assert(undo(editorLeft) && getEditorText(editorLeft) === beforePaste && redo(editorLeft), 'Paste undo and redo');
     el('copyBtn').click(); await tick();
     assert(clipboard === '骖騑🙂', 'Copy handler (mock browser permission)');
     el('downloadOutputBtn').click();
     assert(await (await fetch(el('outputDownloadLink').href)).text() === clipboard, 'Output download bytes');
+    const outputObserver = new MutationObserver(() => {});
+    outputObserver.observe(el('outputCount'), {childList: true});
+    setInputEditorText('𠀀a🙂\r\n\ud83dx\ude42');
+    assert(el('inputCount').textContent === '7', 'Normalized CRLF and isolated surrogates');
+    editorLeft.dispatch({changes: [{from: 1, insert: '!'}, {from: 7, to: 8}]});
+    assert(getEditorText(editorLeft) === '\ud840!\udc00a🙂\n🙂' && el('inputCount').textContent === '7',
+        'Multi-range edit splits and joins surrogate pairs');
+    editorLeft.dispatch({changes: {from: 1, to: 2}});
+    assert(el('inputCount').textContent === '5', 'Deleting between surrogates rejoins the pair');
+    assert(undo(editorLeft) && el('inputCount').textContent === '7', 'Count follows manual undo');
+    assert(redo(editorLeft) && el('inputCount').textContent === '5', 'Count follows manual redo');
+    assert(outputObserver.takeRecords().length === 0, 'Input changes leave output counter untouched');
+    outputObserver.disconnect();
+    const originalConvert = adapter.convert;
+    try {
+        adapter.convert = () => '𠀀\r\n🙂';
+        el('btn').click();
+        await tick();
+        assert(el('out').textContent.includes('Characters processed: 5\nOutput characters: 4\n')
+            && getEditorText(editorRight) === '𠀀\n🙂' && el('outputCount').textContent === '3',
+            'Conversion uses the input field and preserves raw output CRLF statistics');
+    } finally {
+        adapter.convert = originalConvert;
+    }
+    const openTextFile = async (bytes, name = 'sample.md') => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], name));
+        el('textFile').files = transfer.files;
+        el('textFile').dispatchEvent(new Event('change'));
+        await tick();
+    };
+    const reloadEncoding = encoding => {
+        el('textEncoding').value = encoding;
+        el('textEncoding').dispatchEvent(new Event('change'));
+    };
     const fixtures = await (await fetch('./encoding-fixtures.json')).json();
     for (const fixture of fixtures) {
         const bytes = Uint8Array.from(atob(fixture.bytes), ch => ch.charCodeAt(0));
         assert(new TextDecoder(fixture.encoding).decode(bytes) === fixture.text, `Decode ${fixture.encoding}`);
-        const transfer = new DataTransfer();
-        transfer.items.add(new File([bytes], 'sample.md'));
         el('textEncoding').value = fixture.encoding;
-        el('textFile').files = transfer.files;
-        el('textFile').dispatchEvent(new Event('change'));
-        await tick();
+        await openTextFile(bytes);
         assert(getEditorText(editorLeft) === fixture.text, `Open file ${fixture.encoding}`);
         assert(el('openedFileName').textContent === 'sample.md', 'Opened filename');
     }
+    assert(!undo(editorLeft) && !redo(editorLeft), 'Opening starts a fresh history');
+    for (const littleEndian of [true, false]) {
+        const encoding = littleEndian ? 'utf-32le' : 'utf-32be';
+        const utf32 = new DataView(new ArrayBuffer(24));
+        [0xfeff, 0x6c49, 0xd, 0xa, 0x20000, 0x1f642].forEach((cp, i) => utf32.setUint32(i * 4, cp, littleEndian));
+        el('openFileBtn').focus();
+        await openTextFile(utf32.buffer);
+        assert(el('textEncoding').value === encoding && getEditorText(editorLeft) === '汉\n𠀀🙂'
+            && el('inputCount').textContent === '4' && el('out').textContent.includes('(5 characters)'),
+            `Open detects ${encoding} and reports raw CRLF count`);
+        assert(document.activeElement === el('openFileBtn'), 'Opening leaves focus on the file button');
+        el('textEncoding').focus();
+        const stateBeforeReload = editorLeft.state;
+        reloadEncoding(encoding);
+        assert(document.activeElement === el('textEncoding') && editorLeft.state !== stateBeforeReload
+            && !undo(editorLeft) && !redo(editorLeft),
+            'Encoding reload preserves focus and starts a fresh history');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([utf32.buffer], 'encoding.md'));
+        el('officeDrop').dispatchEvent(new DragEvent('drop', {dataTransfer: transfer, cancelable: true}));
+        for (let i = 0; i < 50 && el('officeDrop').getAttribute('aria-busy') === 'true'; i++) await tick();
+        assert(el('officeDrop').getAttribute('aria-busy') !== 'true' && !el('officeResult').hidden
+            && await (await fetch(el('officeDownloadBtn').dataset.url)).text() === '漢\r\n𠀀🙂',
+            `Drop detects and converts ${encoding}`);
+    }
+    const cp932 = Uint8Array.of(0x82, 0xb1, 0x82, 0xf1, 0x82, 0xc9, 0x82, 0xbf, 0x82, 0xcd, 0xfb, 0xfc);
+    await openTextFile(cp932);
+    assert(el('textEncoding').value === 'shift_jis' && getEditorText(editorLeft) === 'こんにちは髙', 'Open detects CP932 extension bytes');
+    await convertOfficeFile(new File([cp932], 'cp932.txt'));
+    assert(!el('officeResult').hidden && await (await fetch(el('officeDownloadBtn').dataset.url)).text()
+        === adapter.convert('こんにちは髙', el('config').value, el('punctuation').checked), 'Drop conversion decodes CP932 extensions');
+    el('textEncoding').value = 'utf-8';
+    const unknown = Uint8Array.of(0xff, 0x41);
+    assert(!detectCjkEncoding(unknown).detected, 'Undetected fixture requires a manual encoding');
+    await openTextFile(unknown);
+    reloadEncoding('utf-16le');
+    assert(getEditorText(editorLeft) === '\u41ff' && el('openedFileName').textContent === 'sample.md',
+        'Original bytes survive failed automatic detection');
+    editorLeft.dispatch({changes: {from: 1, insert: '!'}});
+    reloadEncoding('utf-8');
+    assert(getEditorText(editorLeft) === '\u41ff!' && !el('openedFileName').textContent, 'Editing invalidates retained file metadata');
+    assert(undo(editorLeft), 'Manual edits are undoable');
+    el('clearInputBtn').click();
+    assert(!undo(editorLeft) && !redo(editorLeft) && getEditorText(editorLeft) === '' && el('inputCount').textContent === '0',
+        'Clear Input resets document, count, and both history stacks');
     assert(detectCjkEncoding(new TextEncoder().encode('汉字')).encoding === 'utf-8', 'UTF8 detection');
     assert(repairGbMojibake('ºº×Ö') === '汉字', 'GB mojibake helper');
     setInputEditorText('ºº×Ö'); el('gbMojibakeBtn').click();
     assert(getEditorText(editorLeft) === '汉字', 'GB mojibake UI');
+    assert(undo(editorLeft) && getEditorText(editorLeft) === 'ºº×Ö' && redo(editorLeft), 'GB Mojibake Repair undo and redo');
     for (const format of ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub']) {
         await convertOfficeFile(new File(['not a zip'], `sample.${format}`));
         assert(el('out').textContent.includes('failed') && el('officeResult').hidden

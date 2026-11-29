@@ -9,6 +9,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## \[1.6.1] - Unreleased
 
 - Update dictionary data
+- Count Unicode code points incrementally in the WASM web editors and reuse those counts in conversion statistics.
+- Start fresh undo histories when opening, re-decoding, or clearing input. Opening and re-decoding files preserve focus.
+- Support UTF-32 LE and BE in the editor and Drop Zone, alongside CP932-compatible Shift-JIS.
 
 ---
 
