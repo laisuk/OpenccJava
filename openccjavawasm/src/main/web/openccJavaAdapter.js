@@ -12,7 +12,10 @@ export function createAdapter(loaders = {}) {
                 const script = document.createElement('script');
                 script.src = './wasm-gc/openccjava.wasm-runtime.js';
                 script.onload = resolve;
-                script.onerror = () => { script.remove(); reject(new Error('Could not load Wasm GC runtime')); };
+                script.onerror = () => {
+                    script.remove();
+                    reject(new Error('Could not load Wasm GC runtime'));
+                };
                 document.head.append(script);
             });
         }
@@ -39,7 +42,15 @@ export function createAdapter(loaders = {}) {
             if (pending) return pending;
             pending = (async () => {
                 if (!['js', 'wasm'].includes(requested)) throw new Error(`Unknown backend: ${requested}`);
-                const candidates = requested === 'wasm' ? ['wasm', 'js'] : ['js'];
+                const isIOS =
+                    /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+                    (navigator.platform === 'MacIntel' &&
+                        navigator.maxTouchPoints > 1);
+                const avoidJsFallback =
+                    isIOS && location.protocol === 'https:';
+                const candidates = requested === 'wasm'
+                    ? (avoidJsFallback ? ['wasm'] : ['wasm', 'js'])
+                    : ['js'];
                 for (const candidate of candidates) {
                     try {
                         const loaded = await (candidate === 'wasm' ? loadWasm() : loadJs());
@@ -49,7 +60,8 @@ export function createAdapter(loaders = {}) {
                         lastError = '';
                         return;
                     } catch (error) {
-                        if (candidate === 'js') throw error;
+                        if (candidate === candidates[candidates.length - 1])
+                            throw error;
                         notice = `Wasm GC failed (${String(error)}). Using JavaScript fallback.`;
                     }
                 }
