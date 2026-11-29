@@ -1,6 +1,8 @@
 import java.net.HttpURLConnection
 import java.net.URI
+import java.io.DataOutputStream
 import java.util.*
+import groovy.json.JsonSlurper
 
 plugins {
     id("java-library")
@@ -43,6 +45,54 @@ dependencies {
     // Benchmarking
     jmh("org.openjdk.jmh:jmh-core:1.37")
     jmh("org.openjdk.jmh:jmh-generator-annprocess:1.37")
+}
+
+val bundledDictionary = layout.projectDirectory.file(
+    "src/main/resources/dicts/dictionary_maxlength.json"
+)
+
+// Generate advisory entry counts for pre-sizing bundled dictionary maps.
+// The sidecar is regenerated whenever the dictionary snapshot changes,
+// without modifying the existing JSON schema.
+val generateBundledDictionaryCounts by tasks.registering {
+    group = "build"
+    description = "Generates binary entry-count metadata for bundled dictionary map pre-sizing."
+
+    val counts = layout.buildDirectory.file(
+        "generated/dictionary-counts/dictionary_maxlength.counts"
+    )
+
+    inputs.file(bundledDictionary)
+    outputs.file(counts)
+
+    doLast {
+        val snapshot = bundledDictionary.asFile
+        val slots = JsonSlurper().parse(snapshot, "UTF-8") as Map<*, *>
+
+        val entryCounts = slots.entries.associate { (name, metadata) ->
+            name as String to ((metadata as List<*>)[0] as Map<*, *>).size
+        }.toSortedMap()
+
+        val output = counts.get().asFile
+        output.parentFile.mkdirs()
+
+        DataOutputStream(output.outputStream().buffered()).use {
+            // Binary format: JSON byte length, slot count,
+            // followed by sorted slot names and distinct entry counts.
+            it.writeInt(snapshot.length().toInt())
+            it.writeShort(entryCounts.size)
+
+            for ((name, count) in entryCounts) {
+                it.writeUTF(name)
+                it.writeInt(count)
+            }
+        }
+    }
+}
+
+// Include generated capacity metadata alongside the bundled dictionary.
+tasks.processResources {
+    from(generateBundledDictionaryCounts) { into("dicts") }
 }
 
 tasks.withType<JavaCompile>().configureEach {

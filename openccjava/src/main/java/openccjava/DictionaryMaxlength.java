@@ -1156,6 +1156,11 @@ public class DictionaryMaxlength {
         return hydrate(all);
     }
 
+    /** Loads the packaged default using optional counts generated from that same resource. */
+    static DictionaryMaxlength fromBundledJsonNoDeps(InputStream in) throws IOException {
+        return hydrate(MiniDictJson.parseBundled(in));
+    }
+
     /**
      * Loads a {@code DictionaryMaxlength} from a JSON text string (no external deps).
      *

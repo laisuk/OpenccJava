@@ -10,6 +10,7 @@ public final class DictionaryResources implements ResourcesPolicy {
     @Override
     public String[] supplyResources(Collection<? extends String> classes) {
         return new String[] { "dicts/dictionary_maxlength.json",
+                "dicts/dictionary_maxlength.counts",
                 "dicts/CJK_Compatibility_Ideographs.txt",
                 "dicts/Unicode_Compatibility.txt", "dicts/CharactersTofu.txt" };
     }

@@ -53,7 +53,10 @@ import java.util.*;
  */
 final class MiniDictJson {
     private static final int BUFFER_SIZE = 8192;
+    // Limit each advisory count to a 131,072-bucket initial table at load factor 0.75.
+    private static final int MAX_HINT_ENTRIES = 98304;
     private final Reader reader;
+    private final Map<String, Integer> capacities;
     private final char[] buffer = new char[BUFFER_SIZE];
     private char[] scratch;
     private int scratchLength;
@@ -65,8 +68,9 @@ final class MiniDictJson {
     /**
      * Creates a parser over a reader owned by the calling factory.
      */
-    private MiniDictJson(Reader reader) {
+    private MiniDictJson(Reader reader, Map<String, Integer> capacities) {
         this.reader = reader;
+        this.capacities = capacities;
     }
 
     /**
@@ -95,7 +99,41 @@ final class MiniDictJson {
      */
     static Map<String, DictionaryMaxlength.DictEntry> parseToMap(InputStream in) throws IOException {
         try (Reader r = new InputStreamReader(in, StandardCharsets.UTF_8)) {
-            return new MiniDictJson(r).parse();
+            return new MiniDictJson(r, null).parse();
+        }
+    }
+
+    /**
+     * Parses the built-in classpath snapshot with optional build-time entry counts.
+     * All caller-supplied snapshots use the ordinary parse overloads.
+     */
+    static Map<String, DictionaryMaxlength.DictEntry> parseBundled(InputStream in) throws IOException {
+        try (Reader r = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+            return new MiniDictJson(r, bundledCapacities(in)).parse();
+        }
+    }
+
+    /** Uses advisory metadata when present and consistent with the available size. */
+    private static Map<String, Integer> bundledCapacities(InputStream dictionary) {
+        try (InputStream metadata = MiniDictJson.class.getResourceAsStream("/dicts/dictionary_maxlength.counts")) {
+            if (metadata == null) return null;
+            DataInputStream counts = new DataInputStream(metadata);
+            int expected = counts.readInt();
+            int available = dictionary.available();
+            // Some embedded readers (including Wasm GC) do not report a resource length.
+            if (expected <= 0 || (available != 0 && available != expected)) return null;
+            int slots = counts.readUnsignedShort();
+            if (slots > 256) return null;
+            Map<String, Integer> result = new HashMap<>();
+            for (int i = 0; i < slots; i++) {
+                String name = counts.readUTF();
+                int count = Math.min(counts.readInt(), MAX_HINT_ENTRIES);
+                // Convert an expected distinct-entry count for the default load factor of 0.75.
+                if (count > 0) result.put(name, (count * 4 + 2) / 3);
+            }
+            return result;
+        } catch (IOException ex) {
+            return null;
         }
     }
 
@@ -112,7 +150,7 @@ final class MiniDictJson {
      */
     static Map<String, DictionaryMaxlength.DictEntry> parseToMap(String json) {
         try (Reader r = new StringReader(json)) {
-            return new MiniDictJson(r).parse();
+            return new MiniDictJson(r, null).parse();
         } catch (IOException impossible) {
             throw new AssertionError(impossible);
         }
@@ -135,7 +173,7 @@ final class MiniDictJson {
                 skipWs();
                 expect(':');
                 skipWs();
-                out.put(key, readDictEntryArray());
+                out.put(key, readDictEntryArray(key));
                 skipWs();
                 if (peek(',')) {
                     cursor++;
@@ -157,15 +195,16 @@ final class MiniDictJson {
      * Reads an array of the form {@code [ {string->string}, maxLength ]} or
      * {@code [ {string->string}, maxLength, minLength ]}.
      *
+     * @param slot the top-level dictionary name
      * @return a {@link DictionaryMaxlength.DictEntry} constructed from the array contents
      * @throws IOException              if reading from the input fails
      * @throws IllegalArgumentException if the array does not match the expected shape
      */
-    private DictionaryMaxlength.DictEntry readDictEntryArray() throws IOException {
+    private DictionaryMaxlength.DictEntry readDictEntryArray(String slot) throws IOException {
         expect('[');
         skipWs();
 
-        Map<String, String> map = readStringMap();
+        Map<String, String> map = readStringMap(slot);
         skipWs();
         expect(',');
         skipWs();
@@ -195,18 +234,20 @@ final class MiniDictJson {
      * Reads a JSON object of the form {@code { "k":"v", ... }} where both keys
      * and values are strings. Supports standard string escapes and Unicode escapes.
      *
+     * @param slot the top-level dictionary name
      * @return a {@code Map<String,String>} with insertion order preserved
      * @throws IOException              if reading from the input fails
      * @throws IllegalArgumentException if the object is malformed
      */
-    private Map<String, String> readStringMap() throws IOException {
+    private Map<String, String> readStringMap(String slot) throws IOException {
         expect('{');
         skipWs();
-        Map<String, String> m = new LinkedHashMap<>();
         if (peek('}')) {
             cursor++;
-            return m;
+            return new LinkedHashMap<>();
         }
+        int capacity = capacities == null ? 0 : capacities.getOrDefault(slot, 0);
+        Map<String, String> m = capacity == 0 ? new LinkedHashMap<>() : new LinkedHashMap<>(capacity);
 
         while (true) {
             String k = readString();
@@ -230,6 +271,7 @@ final class MiniDictJson {
         }
         return m;
     }
+
 
     /**
      * Reads a string and advances past its closing quote. An unescaped token

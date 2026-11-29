@@ -212,4 +212,43 @@ class MiniDictJsonTest {
         assertEquals(1, result.get("s").minLength);
         assertEquals("漢", result.get("s").dict.get("汉"));
     }
+
+    @Test
+    void bundledHintsPreserveEverySlotAndItsOrder() throws IOException {
+        String resource = "/dicts/dictionary_maxlength.json";
+        Map<String, DictionaryMaxlength.DictEntry> unhinted =
+                MiniDictJson.parseToMap(MiniDictJson.class.getResourceAsStream(resource));
+        Map<String, DictionaryMaxlength.DictEntry> hinted =
+                MiniDictJson.parseBundled(MiniDictJson.class.getResourceAsStream(resource));
+        assertEquals(new ArrayList<>(unhinted.keySet()), new ArrayList<>(hinted.keySet()));
+        for (Map.Entry<String, DictionaryMaxlength.DictEntry> slot : unhinted.entrySet()) {
+            DictionaryMaxlength.DictEntry actual = hinted.get(slot.getKey());
+            assertEquals(slot.getValue().maxLength, actual.maxLength, slot.getKey());
+            assertEquals(slot.getValue().minLength, actual.minLength, slot.getKey());
+            assertEquals(new ArrayList<>(slot.getValue().dict.entrySet()),
+                    new ArrayList<>(actual.dict.entrySet()), slot.getKey());
+        }
+        assertTrue(hinted.get("st_phrases").dict.size() > 50_000);
+    }
+
+    @Test
+    void externalSnapshotsCanUseLargeSlotNamesForSmallLegacyMaps(@TempDir Path directory) throws IOException {
+        String json = "{\"st_phrases\":[{\"z\":\"one\",\"a\":\"two\",\"z\":\"three\"},5]," +
+                "\"seal_characters\":[{},0],\"unrecognized\":[{\"new\":\"value\"},3,2]}";
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        Path path = directory.resolve("external.json");
+        Files.write(path, bytes);
+        for (Map<String, DictionaryMaxlength.DictEntry> parsed : Arrays.asList(
+                MiniDictJson.parseToMap(json), MiniDictJson.parseToMap(path), streamed(json),
+                MiniDictJson.parseBundled(new ByteArrayInputStream(bytes)))) {
+            assertEquals(Arrays.asList("st_phrases", "seal_characters", "unrecognized"),
+                    new ArrayList<>(parsed.keySet()));
+            assertEquals(Arrays.asList("z", "a"), new ArrayList<>(parsed.get("st_phrases").dict.keySet()));
+            assertEquals("three", parsed.get("st_phrases").dict.get("z"));
+            assertEquals(1, parsed.get("st_phrases").minLength);
+            assertTrue(parsed.get("seal_characters").dict.isEmpty());
+            assertEquals(0, parsed.get("seal_characters").minLength);
+            assertEquals("value", parsed.get("unrecognized").dict.get("new"));
+        }
+    }
 }
