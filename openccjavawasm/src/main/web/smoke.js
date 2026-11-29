@@ -1,6 +1,6 @@
 const status = document.querySelector('#status');
 const button = document.querySelector('#convert');
-const backend = new URLSearchParams(location.search).get('backend') || 'js';
+const backend = new URLSearchParams(location.search).get('backend') || 'wasm';
 const yieldToBrowser = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 try {
     let api;
