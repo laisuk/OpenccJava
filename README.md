@@ -59,12 +59,16 @@ Try **OpenccJava** directly in your browser—no installation required!
 Powered by the Java conversion engine compiled with **TeaVM**, the demo supports both **WebAssembly GC** and
 **JavaScript** backends. All text and document conversions run locally in your browser.
 
+Both backends benefit from optimized dictionary initialization, including streaming JSON parsing and
+pre-sized dictionary maps. The JavaScript backend additionally uses streaming decoding of embedded
+dictionary resources to reduce temporary memory allocations during startup.
+
 - 🚀 **[Launch Online Demo](https://laisuk.github.io/OpenccJava/)** — Convert Simplified and Traditional Chinese,
   regional variants, Japanese Shinjitai, and more.
 - ⚡ **[WebAssembly GC Backend](https://laisuk.github.io/OpenccJava/?backend=wasm)** — Preferred browser runtime for
   Chinese text conversion.
-- 🌐 **[JavaScript Backend](https://laisuk.github.io/OpenccJava/?backend=js)** — Alternative runtime for supported
-  browsers.
+- 🌐 **[JavaScript Backend](https://laisuk.github.io/OpenccJava/?backend=js)** — Alternative runtime for browsers
+  without WebAssembly GC support.
 - 📚 **Custom Dictionaries** — Add, append, or override dictionary entries with multiple configurable slots, without
   modifying the built-in dictionaries.
 - 📄 **Office & EPUB Conversion** — Convert DOCX, XLSX, PPTX, ODT, ODS, ODP, and EPUB files, with optional font
@@ -77,9 +81,6 @@ Powered by the Java conversion engine compiled with **TeaVM**, the demo supports
 
 **Privacy-friendly:** Text, documents, and custom dictionary entries are processed locally in your browser. No
 server-side conversion service is required.
-
-> **Note:** WebAssembly GC is the recommended backend, particularly for iPhone Safari. The JavaScript backend has a
-> known initialization issue on iPhone Safari over HTTPS.
 
 ---
 
@@ -642,7 +643,8 @@ CLI aliases may use `all`, `ext-b`, `ext-c`, `ext-d`, `ext-e`, `ext-f`, `ext-g`,
 
 ### 📘 User Custom Dictionaries
 
-Custom dictionaries patch specific `OpenCC` dictionary slots. The base official dictionaries are loaded first, then custom
+Custom dictionaries patch specific `OpenCC` dictionary slots. The base official dictionaries are loaded first, then
+custom
 dictionary files and/or in-memory pairs are applied to the selected slots.
 
 `TWVariantsPhrases` and `HKVariantsPhrases` are forward regional variant phrase slots. They are applied before
@@ -653,7 +655,8 @@ load errors, the same as other official dictionary files.
 Normal `OpenCC` usage uses the lazy default `DictionaryHolder` singleton. Constructors accepting
 `List<CustomDictSpec>` copy that shared dictionary and patch the copy. To load text dictionaries independently of
 `DictionaryHolder`, use `DictionaryMaxlength.fromDicts(...)` or `OpenCC.fromDicts(...)`. Post-load
-customization with `withCustomDicts(...)` returns a copy without mutating the original dictionary. After an `OpenCC` instance
+customization with `withCustomDicts(...)` returns a copy without mutating the original dictionary. After an `OpenCC`
+instance
 is constructed, treat its attached dictionary as immutable because conversion-plan metadata may be cached from its
 contents. The `OpenCC` instance itself remains mutable through configuration and diagnostic-state APIs; do not modify
 that state concurrently with conversion or state access unless callers provide external synchronization.
@@ -714,7 +717,8 @@ ordinals—are the stable external contract. `JPVariants` and `JPVariantsRev` re
 Java source compiles, but they are inactive and are rejected by parsing, typed spec factories, and dictionary
 application.
 
-The token format is intentionally unified across the C#, Java, Rust, and Python `OpenCC` ecosystem. This section documents
+The token format is intentionally unified across the C#, Java, Rust, and Python `OpenCC` ecosystem. This section
+documents
 the Java public parser and Java CLI delegation; it does not claim equivalent public APIs in another language where that
 language's own documentation does not expose them.
 
@@ -1587,8 +1591,8 @@ OpenccJava
 
 #### PDF extraction engine
 
-`openccjavacli pdf` uses a **text-based PDF extraction engine** (PDFBox) and is intended for
-**digitally generated PDFs** (e-books, research papers, reports).
+`openccjavacli pdf` uses a **text-based PDF extraction engine** (PDFBox) and is intended for **digitally generated
+PDFs** (e-books, research papers, reports).
 
 - ✅ Works best with selectable text
 - ❌ Does **not** perform OCR on scanned/image-only PDFs

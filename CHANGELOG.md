@@ -13,6 +13,27 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Start fresh undo histories when opening, re-decoding, or clearing input. Opening and re-decoding files preserve focus.
 - Support UTF-32 LE and BE in the editor and Drop Zone, alongside CP932-compatible Shift-JIS.
 
+### Performance
+
+- Introduced streaming JSON dictionary parsing to eliminate full-document
+  buffering and reduce temporary memory allocations.
+- Optimized TeaVM JavaScript embedded resource loading with streaming
+  Base64 decoding, eliminating full-size intermediate byte arrays.
+- Added build-generated dictionary entry counts to pre-size bundled
+  dictionary maps, eliminating all 139 slot-map resize operations.
+- Reduced JavaScript dictionary initialization time by approximately 24%
+  and sampled initialization heap high by approximately 27% in desktop
+  Chrome benchmarks.
+- Improved bundled dictionary initialization on both the JVM and
+  WebAssembly GC backends.
+
+### Fixed
+
+- Addressed the previously observed JavaScript backend initialization
+  failure on iPhone Safari over HTTPS through dictionary-loading
+  optimizations. Verified successful initialization and all 11 smoke-test
+  conversions on iPhone Safari.
+
 ---
 
 ## 1.6.0 - 2026-11-17
@@ -34,7 +55,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   direct integer accumulation, and a smaller initial stream buffer. Preserved UTF-16 code units, dictionary
   insertion order, duplicate-key behavior, UTF-8 decoding, stream ownership, and Java 8 compatibility;
   clarified parser Javadocs.
-- Reduced median warm snapshot parsing time from 18.600 to 10.506 ms for strings and from 22.438 to 16.682 ms for streams
+- Reduced median warm snapshot parsing time from 18.600 to 10.506 ms for strings and from 22.438 to 16.682 ms for
+  streams
   in local seven-fork JDK 21 benchmarks on the bundled 90,146-mapping snapshot. Allocated bytes per parse fell
   from 41.76 to 18.69 MB and 52.56 to 30.52 MB, respectively; results vary by workload and JVM.
 - Replaced dictionary-loop iterators in the conversion hot path with indexed access, preserving dictionary order.
