@@ -1,14 +1,27 @@
 package openccjava;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class MiniDictJsonTest {
+    private Map<String, DictionaryMaxlength.DictEntry> streamed(String json) throws IOException {
+        return MiniDictJson.parseToMap(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String repeat(char c, int length) {
+        char[] chars = new char[length];
+        Arrays.fill(chars, c);
+        return new String(chars);
+    }
+
     private DictionaryMaxlength.DictEntry entry(String map, String metadata) {
         return MiniDictJson.parseToMap("{\"st_phrases\":[{" + map + "}," + metadata + "]}").get("st_phrases");
     }
@@ -117,5 +130,86 @@ class MiniDictJsonTest {
         DictionaryMaxlength.DictEntry e = entry(map.toString(), "6,2");
         assertEquals(30000, e.dict.size());
         assertEquals("詞29999", e.dict.get("词29999"));
+    }
+
+    @Test
+    void windowCanEndAtAnyPartOfAnEntry() throws IOException {
+        String entry = "{\"s\":[{\"𠀀\":\"\\uD840\\uDC00\\u6c49\\n\\\"\\\\\\/\"},2147483647,1]}";
+        for (int split = 0; split <= entry.length(); split++) {
+            String input = repeat(' ', 8192 - split) + entry;
+            for (Map<String, DictionaryMaxlength.DictEntry> result :
+                    Arrays.asList(streamed(input), MiniDictJson.parseToMap(input))) {
+                assertEquals("𠀀汉\n\"\\/", result.get("s").dict.get("𠀀"), "split " + split);
+                assertEquals(Integer.MAX_VALUE, result.get("s").maxLength);
+                assertEquals(1, result.get("s").minLength);
+            }
+        }
+    }
+
+    @Test
+    void longTokensAndScratchReusePreserveEarlierStrings() throws IOException {
+        String key = repeat('甲', 25000) + "𠀀";
+        String part = repeat('乙', 19000);
+        String json = "{\"s\":[{\"" + key + "\":\"" + part + "\\u6c49" + part +
+                "\",\"\\uD800\":\"\\uDC00\",\"short\":\"last\"},1]}";
+        Map<String, String> dict = streamed(json).get("s").dict;
+        assertEquals(Arrays.asList(key, "\uD800", "short"), new ArrayList<>(dict.keySet()));
+        assertEquals(part + "汉" + part, dict.get(key));
+        assertEquals("\uDC00", dict.get("\uD800"));
+        assertEquals("last", dict.get("short"));
+        assertEquals("\uDC00", MiniDictJson.parseToMap(
+                "{\"s\":[{\"\uD800\":\"\uDC00\"},1]}").get("s").dict.get("\uD800"));
+    }
+
+    @Test
+    void shortByteReadsPreserveUtf8AndDuplicateOrder() throws IOException {
+        byte[] bytes = ("{\"b\":[{},1],\"a\":[{},0],\"b\":[{\"𠀀\":\"旧\",\"中\":\"中\"," +
+                "\"\\uD840\\uDC00\":\"新\"},2]}").getBytes(StandardCharsets.UTF_8);
+        InputStream in = new ByteArrayInputStream(bytes) {
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                return super.read(buffer, offset, Math.min(length, 1));
+            }
+
+            @Override
+            public synchronized int available() {
+                return 0;
+            }
+        };
+        Map<String, DictionaryMaxlength.DictEntry> result = MiniDictJson.parseToMap(in);
+        assertEquals(Arrays.asList("b", "a"), new ArrayList<>(result.keySet()));
+        assertEquals(Arrays.asList("𠀀", "中"), new ArrayList<>(result.get("b").dict.keySet()));
+        assertEquals("新", result.get("b").dict.get("𠀀"));
+        assertEquals(1, result.get("b").minLength);
+        assertEquals(0, result.get("a").minLength);
+    }
+
+    @Test
+    void streamingErrorsReportAbsoluteOffsets() {
+        String padding = repeat(' ', 16384);
+        IllegalArgumentException trailing = assertThrows(IllegalArgumentException.class,
+                () -> streamed("{}" + padding + "X"));
+        assertTrue(trailing.getMessage().contains("Trailing data at pos 16386"));
+        for (String json : new String[]{"{\"s\":[{\"k\":\"\\u12", "{\"s\":[{\"k\":\"\\u0XX0\"},1]}",
+                "{\"s\":[{\"k\":\"a\tb\"},1]}", "{\"s\":[{},2147483648]}", "{\"s\":[{},1,]}"}) {
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                    () -> streamed(padding + json));
+            assertTrue(failure.getMessage().matches("(?s).* at pos 16[34]\\d\\d near: .*"));
+        }
+        assertThrows(IllegalArgumentException.class, () -> streamed("\uFEFF{}"));
+    }
+
+    @Test
+    void pathLoadsEmptyAndLegacySnapshots(@TempDir Path directory) throws IOException {
+        Path path = directory.resolve("dict.json");
+        Files.write(path, ("{}" + repeat(' ', 17000)).getBytes(StandardCharsets.UTF_8));
+        assertTrue(MiniDictJson.parseToMap(path).isEmpty());
+        Files.write(path, ("{\"empty\":[{},0],\"s\":[{\"汉\":\"漢\"},2]}" + repeat(' ', 17000))
+                .getBytes(StandardCharsets.UTF_8));
+        Map<String, DictionaryMaxlength.DictEntry> result = MiniDictJson.parseToMap(path);
+        assertTrue(result.get("empty").dict.isEmpty());
+        assertEquals(0, result.get("empty").minLength);
+        assertEquals(1, result.get("s").minLength);
+        assertEquals("漢", result.get("s").dict.get("汉"));
     }
 }
