@@ -1424,7 +1424,8 @@ Convert plain text using OpenccJava
                                conversion.
   -h, --help                 Show this help message and exit.
   -i, --input=<file>         Input file
-      --in-enc=<encoding>    Input encoding
+      --in-enc=<encoding>    Input encoding (default: auto for files, UTF-8 for piped stdin)
+  -q, --quiet                Suppress detection and completion messages
   -n, --norm-compat          Normalize CJK Compatibility Ideographs before
                                conversion.
   -o, --output=<file>        Output file
@@ -1715,7 +1716,8 @@ Generate base dictionary for OpenccJava
 
 ### CLI flags (recommended)
 
-- `--in-enc <name>`   : Charset for reading input files (default: UTF-8)
+- `--in-enc <name>`: Input charset. Defaults to auto for files and UTF-8 for piped stdin.
+- `-q`, `--quiet`: Suppress detection and completion messages.
 - `--out-enc <name>`  : Charset for writing output files (default: UTF-8)
 - `--con-enc <name>`  : Charset for *console* stdin/stdout on Windows (default: UTF-8)
 
