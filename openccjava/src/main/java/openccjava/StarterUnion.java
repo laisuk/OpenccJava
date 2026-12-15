@@ -66,7 +66,9 @@ public final class StarterUnion {
      */
     private final long[] bmpLenMask;              // BMP cp -> bitmask of supported lengths
     private final Map<Integer, Long> astralLenMask; // astral cp -> bitmask
-    /** Runtime maximum key lengths in UTF-16 units, independent of the exact mask. */
+    /**
+     * Runtime maximum key lengths in UTF-16 units, independent of the exact mask.
+     */
     private final int[] bmpMaxLen;
     private final Map<Integer, Integer> astralMaxLen;
     final SecondScalarGate stPhraseGate;

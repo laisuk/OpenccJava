@@ -425,7 +425,8 @@ public final class ConversionPlanCache {
             case T2SEAL: {
                 refs = new DictRefs(Collections.singletonList(d.seal_variants), unionCache.unionFor(UnionKey.SealVariantsOnly))
                         .withRound2(Collections.singletonList(d.seal_characters_rev), unionCache.unionFor(UnionKey.SealCharactersRevOnly));
-                if (punctuation) refs.withRound3(Collections.singletonList(d.st_punctuations), unionCache.unionFor(UnionKey.StPunctOnly));
+                if (punctuation)
+                    refs.withRound3(Collections.singletonList(d.st_punctuations), unionCache.unionFor(UnionKey.StPunctOnly));
                 break;
             }
             case SEAL2S: {
@@ -439,7 +440,8 @@ public final class ConversionPlanCache {
             case SEAL2T: {
                 refs = new DictRefs(Collections.singletonList(d.seal_characters), unionCache.unionFor(UnionKey.SealCharactersOnly))
                         .withRound2(Collections.singletonList(d.seal_variants_rev), unionCache.unionFor(UnionKey.SealVariantsRevOnly));
-                if (punctuation) refs.withRound3(Collections.singletonList(d.st_punctuations), unionCache.unionFor(UnionKey.StPunctOnly));
+                if (punctuation)
+                    refs.withRound3(Collections.singletonList(d.st_punctuations), unionCache.unionFor(UnionKey.StPunctOnly));
                 break;
             }
             default:

@@ -4,7 +4,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Lossy prefix membership for one STPhrases map. Collisions only admit extra lookups. */
+/**
+ * Lossy prefix membership for one STPhrases map. Collisions only admit extra lookups.
+ */
 final class SecondScalarGate {
     private static final int MIX = 0x9E3779B9;
 
