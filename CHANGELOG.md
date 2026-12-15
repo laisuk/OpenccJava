@@ -15,6 +15,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Performance
 
+- Added a lazy 128 KiB second-scalar prefix filter for `STPhrases` and deferred phrase candidate substring
+  creation until a dictionary lookup is needed. In local JDK 21 literary benchmarks, S2T, S2TW, and S2TWP
+  took 10.7–25.4% less time and allocated 29.3–40.9% fewer bytes per conversion across serial and parallel runs.
+  Java 8 compatibility is preserved. See the [experiment report](dev-docs/second-scalar-gate-experiment.md)
+  for short-input and initialization trade-offs.
 - Introduced streaming JSON dictionary parsing to eliminate full-document
   buffering and reduce temporary memory allocations.
 - Optimized TeaVM JavaScript embedded resource loading with streaming
