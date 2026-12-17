@@ -98,7 +98,7 @@ Reusable Java library for programmatic conversion.
 
 ```kotlin
 dependencies {
-    implementation("io.github.laisuk:openccjava:1.6.0")
+    implementation("io.github.laisuk:openccjava:1.6.1")
 }
 ```
 
@@ -106,7 +106,7 @@ dependencies {
 
 ```groovy
 dependencies {
-    implementation 'io.github.laisuk:openccjava:1.6.0'
+    implementation 'io.github.laisuk:openccjava:1.6.1'
 }
 ```
 
@@ -117,7 +117,7 @@ dependencies {
 <dependency>
     <groupId>io.github.laisuk</groupId>
     <artifactId>openccjava</artifactId>
-    <version>1.6.0</version>
+    <version>1.6.1</version>
 </dependency>
 ```
 
@@ -133,7 +133,7 @@ repositories {
     maven { url = uri("https://jitpack.io") }
 }
 dependencies {
-    implementation 'com.github.laisuk:OpenccJava:v1.6.0' // replace with latest tag
+    implementation 'com.github.laisuk:OpenccJava:v1.6.1' // replace with latest tag
 }
 ```
 
@@ -151,7 +151,7 @@ dependencies {
 <dependency>
 <groupId>com.github.laisuk</groupId>
 <artifactId>OpenccJava</artifactId>
-<version>v1.6.0</version>
+<version>v1.6.1</version>
 </dependency>
 ```
 

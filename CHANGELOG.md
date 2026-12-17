@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## \[1.6.1] - Unreleased
+## [1.6.1] - 2026-12-18
 
 - Update dictionary data
 - Count Unicode code points incrementally in the WASM web editors and reuse those counts in conversion statistics.
@@ -41,7 +41,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.6.0 - 2026-11-17
+## [1.6.0] - 2026-11-17
 
 ### Fixed
 
@@ -93,7 +93,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.5.0 - 2026-09-30
+## [1.5.0] - 2026-09-30
 
 ### Fixed
 
@@ -143,7 +143,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.4.2 - 2026-08-11
+## [1.4.2] - 2026-08-11
 
 ### Added
 
@@ -179,7 +179,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.4.1 - 2026-07-21
+## [1.4.1] - 2026-07-21
 
 ### Added
 
@@ -215,7 +215,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.4.0 - 2026-06-19
+## [1.4.0] - 2026-06-19
 
 ### Added
 
@@ -310,7 +310,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.3.0 - 2026-05-24
+## [1.3.0] - 2026-05-24
 
 ### Added
 
@@ -354,7 +354,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.2.3 - 2026-05-11
+## [1.2.3] - 2026-05-11
 
 ### Changed
 
@@ -370,7 +370,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.2.2 - 2026-04-18
+## [1.2.2] - 2026-04-18
 
 ### Changed
 
@@ -388,7 +388,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.2.1 - 2026-04-03
+## [1.2.1] - 2026-04-03
 
 ### Changed
 
@@ -402,7 +402,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.2.0 - 2026-02-21
+## [1.2.0] - 2026-02-21
 
 ### Added
 
@@ -415,7 +415,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.1.1 - 2025-11-25
+## [1.1.1] - 2025-11-25
 
 ### Changed
 
@@ -426,7 +426,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 1.1.0 - 2025-10-10
+## [1.1.0] - 2025-10-10
 
 ### Added
 
@@ -480,7 +480,7 @@ int result = cc.zhoCheckInstance("汉字");
 
 ---
 
-## 1.0.3 - 2025-09-30
+## [1.0.3] - 2025-09-30
 
 ### Changed
 
@@ -499,7 +499,7 @@ int result = cc.zhoCheckInstance("汉字");
 
 ---
 
-## 1.0.2 - 2025-08-31
+## [1.0.2] - 2025-08-31
 
 ### Changed
 
@@ -511,7 +511,7 @@ int result = cc.zhoCheckInstance("汉字");
 
 ---
 
-## 1.0.1 - 2025-08-16
+## [1.0.1] - 2025-08-16
 
 ### Changed
 
@@ -525,7 +525,7 @@ int result = cc.zhoCheckInstance("汉字");
 
 ---
 
-## 1.0.0 - 2025-07-30
+## [1.0.0] - 2025-07-30
 
 ### Added
 
