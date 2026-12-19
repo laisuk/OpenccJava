@@ -6,6 +6,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.2] - Unreleased
+
+### Changed
+
+- Undated dictionary data.
+
+---
+
 ## [1.6.1] - 2026-12-18
 
 - Update dictionary data
