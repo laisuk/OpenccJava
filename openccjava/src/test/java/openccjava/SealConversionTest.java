@@ -125,7 +125,6 @@ class SealConversionTest {
             assertSealSlotsEqual(text, DictionaryMaxlength.fromJsonNoDeps(in));
         }
         assertSealSlotsEqual(text, DictionaryMaxlength.fromJsonNoDeps(Paths.get("dicts/dictionary_maxlength.json")));
-        assertSealSlotsEqual(text, DictionaryMaxlength.fromJsonNoDeps(Paths.get("../dicts/dictionary_maxlength.json")));
         for (boolean pretty : new boolean[]{false, true}) {
             assertSealSlotsEqual(text, DictionaryMaxlength.fromJsonStringNoDeps(text.serializeToJsonString(pretty, true)));
         }

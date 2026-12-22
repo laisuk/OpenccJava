@@ -117,6 +117,7 @@ tasks.withType<Javadoc>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
+    workingDir = rootProject.projectDir
 }
 
 tasks.register<JavaExec>("runOpenccBench") {
@@ -124,7 +125,7 @@ tasks.register<JavaExec>("runOpenccBench") {
     description = "Run the OpenCC micro benchmark from the test source set"
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("openccjava.bench.OpenccBench")
-    workingDir = projectDir
+    workingDir = rootProject.projectDir
 }
 
 jmh {

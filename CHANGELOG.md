@@ -11,6 +11,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Undated dictionary data.
+- Consolidated external dictionaries and their license into the repository-root `dicts/` directory,
+  removing the duplicate module-level copy. Updated library tests and the Gradle benchmark task to use
+  the root directory. Bundled dictionaries under `src/main/resources/dicts/` are preserved.
 
 ---
 
