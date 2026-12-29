@@ -8,6 +8,17 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [1.6.2] - Unreleased
 
+### Fixed
+
+- Office and EPUB conversion now aborts failed ZIP writes without retrying entry or
+  directory finalization. File and memory output validation checks entry CRCs,
+  sizes, the central directory and its end record.
+- `OfficeHelper.zip()` validates a sibling temporary archive before replacement,
+  rejects source aliases and excludes its own output from directory walks.
+  Replacement falls back only when atomic moves are unsupported.
+- Font protection preserves literal placeholder text and reports altered, missing,
+  reordered or duplicated font markers.
+
 ### Changed
 
 - Undated dictionary data.

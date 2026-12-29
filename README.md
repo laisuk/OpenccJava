@@ -1208,6 +1208,14 @@ coupling them to `OfficeHelper`.
 `OfficeHelper` handles package mechanics only: ZIP/package reconstruction, DOCX/XLSX/PPTX/ODF/EPUB entry selection,
 XLSX inline-string handling, optional font protection (`keepFont`), and EPUB packaging rules.
 
+With `keepFont` enabled, custom converters must preserve the opaque markers in font declarations
+in their original order. Changing, removing or duplicating a marker fails the conversion.
+
+`OfficeHelper.zip()` requires distinct source and destination files. When archiving a directory,
+it skips the destination and its temporary file. File conversion supports in-place replacement.
+Both operations validate a sibling temporary archive before publication. If the filesystem lacks
+atomic moves, a failed non-atomic replacement may leave the destination incomplete.
+
 The intended pipeline is: **Normalize compatibility → `OpenCC` conversion / punctuation → DeTofu → write transformed
 text back into the Office/EPUB package**. Normalization and DeTofu are optional caller-supplied steps.
 

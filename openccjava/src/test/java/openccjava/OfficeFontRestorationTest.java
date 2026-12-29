@@ -15,11 +15,28 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class OfficeFontRestorationTest {
     @Test
-    void restoresAdjacentKnownMarkersIncludingEmptyFontsAndPreservesUnknownTokens() throws IOException {
+    void literalMarker() throws IOException {
+        String input = xml("First") + "__F_O_N_T_0__";
+        assertEquals(input, convert(input, text -> text, true));
+    }
+
+    @Test
+    void preservesUnknownTokensAndEmptyFonts() throws IOException {
         String unknown = "__F_O_N_T_999__|__F_O_N_T_bad__|__F_O_N_T_01__|__F_O_N_T_2147483648__";
-        assertEquals("FirstSecond|" + unknown + "|empty:", convert(
-                xml("First", "Second", ""),
-                text -> "__F_O_N_T_0____F_O_N_T_1__|" + unknown + "|empty:__F_O_N_T_2__", true));
+        assertEquals(xml("First", "Second", "") + unknown,
+                convert(xml("First", "Second", ""), text -> text + unknown, true));
+    }
+
+    @Test
+    void rejectsChangedMarkers() {
+        for (TextConverter converter : new TextConverter[]{
+                text -> "", text -> text + text, text -> text.replace("_0__", "_1__"),
+                text -> text.replace("_0__", "_swap__").replace("_1__", "_0__")
+                        .replace("_swap__", "_1__")}) {
+            IOException error = assertThrows(IOException.class,
+                    () -> convert(xml("First", "Second"), converter, true));
+            assertTrue(error.getMessage().contains("font markers"));
+        }
     }
 
     @Test
@@ -30,18 +47,10 @@ class OfficeFontRestorationTest {
 
     @Test
     void neverRecursivelyRestoresMarkerLikeFontValuesIncludingCyclesAndSelfReferences() {
-        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertEquals(
-                "__F_O_N_T_1__|__F_O_N_T_0__|__F_O_N_T_2__",
-                convert(xml("__F_O_N_T_1__", "__F_O_N_T_0__", "__F_O_N_T_2__"),
-                        text -> "__F_O_N_T_0__|__F_O_N_T_1__|__F_O_N_T_2__", true)));
-    }
-
-    @Test
-    void advancesPastMalformedPrefixesAndStillFindsLaterKnownMarkers() {
-        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertEquals(
-                "__F_O_N_T_bad__|__F_O_N_T_unterminated First|tail__F_O_N_T_",
-                convert(xml("First"), text ->
-                        "__F_O_N_T_bad__|__F_O_N_T_unterminated __F_O_N_T_0__|tail__F_O_N_T_", true)));
+        String input = xml("__F_O_N_T_1__", "__F_O_N_T_0__", "__F_O_N_T_2__")
+                + "__F_O_N_T_bad__|__F_O_N_T_unterminated __F_O_N_T_0__|tail__F_O_N_T_";
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () ->
+                assertEquals(input, convert(input, text -> text, true)));
     }
 
     @Test
@@ -75,7 +84,7 @@ class OfficeFontRestorationTest {
             zip.closeEntry();
         }
         OfficeHelper.MemoryResult result = OfficeHelper.convert(bytes.toByteArray(), "docx", converter, keepFont);
-        assertTrue(result.success, result.message);
+        if (!result.success) throw new IOException(result.message);
         assertNotNull(result.data);
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(result.data))) {
             assertEquals("word/document.xml", zip.getNextEntry().getName());

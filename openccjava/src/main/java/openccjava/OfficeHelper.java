@@ -8,28 +8,30 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
@@ -45,7 +47,11 @@ import java.util.zip.ZipOutputStream;
  * <p>This class owns package mechanics only: ZIP streaming and reconstruction,
  * format-specific entry selection, XLSX inline-string handling, optional font
  * preservation, EPUB {@code mimetype} rules, ZIP-entry safety checks, completed
- * archive validation, and transactional file publication.</p>
+ * archive validation, and staged file publication.</p>
+ *
+ * <p>With font protection enabled, custom converters must retain each opaque
+ * font marker exactly once in its original order and location. Missing,
+ * duplicated or reordered markers cause conversion to fail.</p>
  *
  * <p>Supported formats:</p>
  * <ul>
@@ -65,7 +71,7 @@ public class OfficeHelper {
             Arrays.asList("docx", "xlsx", "pptx", "odt", "ods", "odp", "epub")
     );
 
-    private static final Logger LOGGER = Logger.getLogger(OfficeHelper.class.getName());
+
 
     /**
      * Matches an XLSX inline-string cell:
@@ -231,38 +237,9 @@ public class OfficeHelper {
                     Math.max(8192, inputBytes.length)
             );
 
-            int convertedCount;
-
-            try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(output))) {
-                if ("epub".equals(normalizedFormat)) {
-                    byte[] mimetype = findEntryBytes(
-                            new ByteArrayInputStream(inputBytes),
-                            "mimetype"
-                    );
-
-                    if (mimetype == null) {
-                        return new MemoryResult(
-                                false,
-                                "❌ 'mimetype' file is missing. EPUB requires this.",
-                                null
-                        );
-                    }
-
-                    writeStoredEntry(zos, "mimetype", mimetype);
-                }
-
-                try (ZipInputStream zis = new ZipInputStream(
-                        new BufferedInputStream(new ByteArrayInputStream(inputBytes)))) {
-                    convertedCount = convertArchive(
-                            zis,
-                            zos,
-                            normalizedFormat,
-                            textConverter,
-                            keepFont,
-                            "epub".equals(normalizedFormat)
-                    );
-                }
-            }
+            int convertedCount = writeZip(output, zos -> rebuild(
+                    () -> new ByteArrayInputStream(inputBytes), zos,
+                    normalizedFormat, textConverter, keepFont));
 
             if (convertedCount == 0) {
                 return new MemoryResult(
@@ -331,7 +308,8 @@ public class OfficeHelper {
      *
      * <p>The candidate package is written to a sibling temporary file, validated,
      * and only then published to {@code outputFile}. Existing output therefore
-     * remains untouched if conversion or validation fails.</p>
+     * remains untouched if conversion or validation fails. If atomic moves are
+     * unsupported, a failed replacement may leave the destination incomplete.</p>
      *
      * @param inputFile     source Office/EPUB package
      * @param outputFile    destination package
@@ -370,59 +348,10 @@ public class OfficeHelper {
         }
 
         Path outputPath = outputFile.toPath().toAbsolutePath();
-        Path parent = outputPath.getParent();
-        Path tempOutput = null;
-
-        try {
-            if (parent != null) {
-                Files.createDirectories(parent);
-                tempOutput = Files.createTempFile(
-                        parent,
-                        outputFile.getName() + ".",
-                        ".tmp"
-                );
-            } else {
-                tempOutput = Files.createTempFile(
-                        outputFile.getName() + ".",
-                        ".tmp"
-                );
-            }
-
-            int convertedCount;
-
-            try (ZipOutputStream zos = new ZipOutputStream(
-                    new BufferedOutputStream(Files.newOutputStream(tempOutput)))) {
-
-                if ("epub".equals(normalizedFormat)) {
-                    byte[] mimetype;
-
-                    try (InputStream mimeInput = new BufferedInputStream(
-                            Files.newInputStream(inputFile.toPath()))) {
-                        mimetype = findEntryBytes(mimeInput, "mimetype");
-                    }
-
-                    if (mimetype == null) {
-                        return new FileResult(
-                                false,
-                                "❌ 'mimetype' file is missing. EPUB requires this."
-                        );
-                    }
-
-                    writeStoredEntry(zos, "mimetype", mimetype);
-                }
-
-                try (ZipInputStream zis = new ZipInputStream(
-                        new BufferedInputStream(Files.newInputStream(inputFile.toPath())))) {
-                    convertedCount = convertArchive(
-                            zis,
-                            zos,
-                            normalizedFormat,
-                            textConverter,
-                            keepFont,
-                            "epub".equals(normalizedFormat)
-                    );
-                }
-            }
+        try (TemporaryArchive candidate = new TemporaryArchive(outputPath)) {
+            int convertedCount = candidate.write(zos -> rebuild(
+                    () -> Files.newInputStream(inputFile.toPath()),
+                            zos, normalizedFormat, textConverter, keepFont));
 
             if (convertedCount == 0) {
                 return new FileResult(
@@ -431,9 +360,7 @@ public class OfficeHelper {
                 );
             }
 
-            validateZipFile(tempOutput);
-            publishTempFile(tempOutput, outputPath);
-            tempOutput = null;
+            candidate.publish(outputPath);
 
             return new FileResult(
                     true,
@@ -449,18 +376,6 @@ public class OfficeHelper {
                     false,
                     "❌ Conversion failed: " + safeMessage(ex)
             );
-        } finally {
-            if (tempOutput != null) {
-                try {
-                    Files.deleteIfExists(tempOutput);
-                } catch (IOException ex) {
-                    LOGGER.log(
-                            Level.WARNING,
-                            "Failed to delete temporary output " + tempOutput,
-                            ex
-                    );
-                }
-            }
         }
     }
 
@@ -524,6 +439,80 @@ public class OfficeHelper {
         };
     }
 
+    interface ArchiveWriter {
+        int write(ZipOutputStream zip) throws IOException;
+    }
+
+    // ZipOutputStream.close() calls finish(), even after a processing failure.
+    // Own the compressor and raw sink separately. Never close the buffer:
+    // FilterOutputStream.close() would flush pending bytes a second time.
+    static class ArchiveOutput extends ZipOutputStream {
+        ArchiveOutput(OutputStream buffer) {
+            super(buffer);
+        }
+
+        @Override public void close() {
+            def.end();
+        }
+    }
+
+    static int writeZip(OutputStream sink, ArchiveWriter writer) throws IOException {
+        try (OutputStream raw = sink;
+             ArchiveOutput zip = new ArchiveOutput(new BufferedOutputStream(raw))) {
+            return complete(zip, writer);
+        }
+    }
+
+    static int complete(ArchiveOutput zip, ArchiveWriter writer) throws IOException {
+        int count = writer.write(zip);
+        zip.finish();
+        zip.flush();
+        return count;
+    }
+
+    static final class TemporaryArchive implements AutoCloseable {
+        final Path path;
+        private boolean published;
+
+        TemporaryArchive(Path destination) throws IOException {
+            Path parent = destination.getParent();
+            if (parent == null) throw new IOException("Invalid destination");
+            Files.createDirectories(parent);
+            path = Files.createTempFile(parent, ".office-", ".tmp");
+        }
+
+        int write(ArchiveWriter writer) throws IOException {
+            return writeZip(Files.newOutputStream(path), writer);
+        }
+
+        void publish(Path destination) throws IOException {
+            validateZipFile(path);
+            publishTempFile(path, destination);
+            published = true;
+        }
+
+        @Override public void close() throws IOException {
+            if (!published) Files.deleteIfExists(path);
+        }
+    }
+
+    private interface InputSource {
+        InputStream open() throws IOException;
+    }
+
+    private static int rebuild(InputSource source, ZipOutputStream zip, String format,
+                               TextConverter converter, boolean keepFont) throws IOException {
+        boolean epub = "epub".equals(format);
+        if (epub) {
+            byte[] mime = findEntryBytes(source.open(), "mimetype");
+            if (mime == null) throw new IOException("'mimetype' file is missing. EPUB requires this.");
+            writeStoredEntry(zip, "mimetype", mime);
+        }
+        try (ZipInputStream input = new ZipInputStream(new BufferedInputStream(source.open()))) {
+            return convertArchive(input, zip, format, converter, keepFont, epub);
+        }
+    }
+
     /**
      * Streams one ZIP package into another and converts selected entries.
      *
@@ -537,7 +526,7 @@ public class OfficeHelper {
      * @return number of converted package entries
      * @throws IOException if ZIP reading or writing fails
      */
-    private static int convertArchive(
+    static int convertArchive(
             ZipInputStream zis,
             ZipOutputStream zos,
             String format,
@@ -617,7 +606,8 @@ public class OfficeHelper {
             TextConverter textConverter,
             boolean keepFont
     ) {
-        Map<String, String> fontMap = new HashMap<>();
+        List<String> fonts = new ArrayList<>();
+        String prefix = null;
 
         Path relativePath = Paths.get(entryName);
 
@@ -626,12 +616,16 @@ public class OfficeHelper {
 
             if (pattern != null) {
                 Matcher matcher = pattern.matcher(xml);
-                int counter = 0;
                 StringBuffer masked = new StringBuffer();
 
                 while (matcher.find()) {
-                    String marker = "__F_O_N_T_" + counter++ + "__";
-                    fontMap.put(marker, matcher.group(2));
+                    if (prefix == null) {
+                        do {
+                            prefix = "__F_O_N_T_" + UUID.randomUUID() + "_";
+                        } while (xml.contains(prefix));
+                    }
+                    String marker = prefix + fonts.size() + "__";
+                    fonts.add(matcher.group(2));
 
                     String suffix = matcher.groupCount() >= 3
                             && matcher.group(3) != null
@@ -658,31 +652,23 @@ public class OfficeHelper {
                 textConverter
         );
 
-        if (fontMap.isEmpty()) {
-            return converted;
-        }
+        if (fonts.isEmpty()) return converted;
 
-        final String markerPrefix = "__F_O_N_T_";
         StringBuilder restored = new StringBuilder(converted.length());
         int cursor = 0;
-        int start;
-        while ((start = converted.indexOf(markerPrefix, cursor)) >= 0) {
-            restored.append(converted, cursor, start);
-            int prefixEnd = start + markerPrefix.length();
-            int end = converted.indexOf("__", prefixEnd);
-            String font = end < 0 ? null : fontMap.get(converted.substring(start, end + 2));
-            if (font != null) {
-                restored.append(font);
-                cursor = end + 2;
-            } else {
-                // Preserve unknown/incomplete tokens, allowing a later known marker
-                // to be found. Always advance in the original converted text.
-                restored.append(markerPrefix);
-                cursor = prefixEnd;
+        for (int index = 0; index < fonts.size(); index++) {
+            int start = converted.indexOf(prefix, cursor);
+            String marker = prefix + index + "__";
+            if (start < 0 || !converted.startsWith(marker, start)) {
+                throw new IllegalStateException("Converter changed or reordered font markers");
             }
+            restored.append(converted, cursor, start).append(fonts.get(index));
+            cursor = start + marker.length();
+        }
+        if (converted.indexOf(prefix, cursor) >= 0) {
+            throw new IllegalStateException("Converter duplicated font markers");
         }
         restored.append(converted, cursor, converted.length());
-        // Inserted font values are never scanned again (no recursive replacement).
         return restored.toString();
     }
 
@@ -905,63 +891,141 @@ public class OfficeHelper {
         }
     }
 
-    /**
-     * Drains an input stream fully without retaining its contents.
-     */
-    private static void drain(InputStream input) throws IOException {
-        byte[] buffer = new byte[8192];
+    // Check both local data (including descriptors) and the central directory.
+    // ZipInputStream alone treats a missing directory as normal end of input.
+    static void validateZipBytes(byte[] data) throws IOException {
+        validateArchive(new ByteArrayInputStream(data), (offset, length) -> {
+            check(offset >= 0 && offset <= data.length - length);
+            return ByteBuffer.wrap(data, (int) offset, length).slice().order(ByteOrder.LITTLE_ENDIAN);
+        }, data.length);
+    }
 
-        while (input.read(buffer) != -1) {
-            // Intentionally discard.
+    static void validateZipFile(Path path) throws IOException {
+        try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
+            validateArchive(Files.newInputStream(path), (offset, length) -> {
+                check(offset >= 0 && offset <= file.length() - length);
+                byte[] bytes = new byte[length];
+                file.seek(offset);
+                file.readFully(bytes);
+                return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            }, file.length());
         }
     }
 
-    /**
-     * Validates an in-memory rebuilt ZIP archive.
-     *
-     * <p>Every entry is read fully so malformed compressed data or CRC failures are
-     * detected before the result is returned to the caller.</p>
-     */
-    private static void validateZipBytes(byte[] data) throws IOException {
-        try (ZipInputStream zis = new ZipInputStream(
-                new BufferedInputStream(new ByteArrayInputStream(data)))) {
-
-            while (zis.getNextEntry() != null) {
-                drain(zis);
-                zis.closeEntry();
-            }
-        }
+    private interface Region {
+        ByteBuffer read(long offset, int length) throws IOException;
     }
 
-    /**
-     * Validates a completed filesystem ZIP archive before publication.
-     *
-     * <p>Every non-directory entry is read fully so malformed data and CRC failures
-     * are detected while the candidate file is still temporary.</p>
-     */
-    private static void validateZipFile(Path path) throws IOException {
-        try (ZipFile zipFile = new ZipFile(path.toFile())) {
-            Enumeration<? extends ZipEntry> entries = zipFile.entries();
+    private static void check(boolean valid) throws IOException {
+        if (!valid) throw new IOException("Invalid ZIP structure, size or CRC");
+    }
 
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
+    private static long unsigned(ByteBuffer bytes, int offset) {
+        return Integer.toUnsignedLong(bytes.getInt(offset));
+    }
 
-                if (entry.isDirectory()) {
-                    continue;
+    private static void validateArchive(InputStream source, Region region, long length) throws IOException {
+        Map<String, ZipEntry> entries = new HashMap<>();
+        try (ZipInputStream input = new ZipInputStream(new BufferedInputStream(source))) {
+            byte[] buffer = new byte[8192];
+            ZipEntry entry;
+            while ((entry = input.getNextEntry()) != null) {
+                CRC32 crc = new CRC32();
+                long size = 0;
+                int n;
+                while ((n = input.read(buffer)) != -1) {
+                    crc.update(buffer, 0, n);
+                    size += n;
                 }
-
-                try (InputStream input = zipFile.getInputStream(entry)) {
-                    drain(input);
-                }
+                check(size == entry.getSize() && crc.getValue() == entry.getCrc());
+                check(entries.put(entry.getName(), entry) == null);
             }
         }
+
+        validateDirectory(region, length, entries);
+    }
+
+    private static void validateDirectory(Region region, long length, Map<String, ZipEntry> entries)
+            throws IOException {
+        // EOCD is followed by at most 65535 bytes of archive comment.
+        int span = (int) Math.min(length, 22 + 65535);
+        ByteBuffer tail = region.read(length - span, span);
+        int end = span - 22;
+        while (end >= 0 && (tail.getInt(end) != 0x06054b50
+                || end + 22 + Short.toUnsignedInt(tail.getShort(end + 20)) != span)) {
+            end--;
+        }
+        check(end >= 0);
+        long boundary = length - span + end;
+        long count = Short.toUnsignedInt(tail.getShort(end + 10));
+        long size = unsigned(tail, end + 12);
+        long offset = unsigned(tail, end + 16);
+        if (boundary >= 20 && (count == 65535 || size == 0xffffffffL || offset == 0xffffffffL)) {
+            ByteBuffer locator = region.read(boundary - 20, 20);
+            if (locator.getInt(0) == 0x07064b50) {
+                long position = locator.getLong(8);
+                ByteBuffer record = region.read(position, 56);
+                check(record.getInt(0) == 0x06064b50 && record.getLong(4) == boundary - position - 32);
+                count = record.getLong(32);
+                size = record.getLong(40);
+                offset = record.getLong(48);
+                boundary = position;
+            }
+        }
+        check(count == entries.size() && offset >= 0 && size == boundary - offset);
+        while (!entries.isEmpty()) {
+            ByteBuffer header = region.read(offset, 46);
+            check(header.getInt(0) == 0x02014b50);
+            int nameLength = Short.toUnsignedInt(header.getShort(28));
+            int extraLength = Short.toUnsignedInt(header.getShort(30));
+            byte[] name = new byte[nameLength];
+            region.read(offset + 46, nameLength).get(name);
+            ZipEntry entry = entries.remove(new String(name, StandardCharsets.UTF_8));
+            check(entry != null && entry.getMethod() == header.getShort(10)
+                    && entry.getCrc() == unsigned(header, 16));
+            long original = unsigned(header, 24);
+            long compressed = unsigned(header, 20);
+            long local = unsigned(header, 42);
+            if (original == 0xffffffffL || compressed == 0xffffffffL || local == 0xffffffffL) {
+                ByteBuffer extra = zip64Values(region.read(offset + 46 + nameLength, extraLength));
+                if (original == 0xffffffffL) original = nextSize(extra);
+                if (compressed == 0xffffffffL) compressed = nextSize(extra);
+                if (local == 0xffffffffL) local = nextSize(extra);
+            }
+            check(original == entry.getSize() && compressed == entry.getCompressedSize()
+                    && local >= 0 && local < offset && region.read(local, 4).getInt(0) == 0x04034b50);
+            offset += 46L + nameLength + extraLength + Short.toUnsignedInt(header.getShort(32));
+        }
+        check(offset == boundary);
+    }
+
+    // ZIP64 stores only fields whose ordinary central header values overflow,
+    // in uncompressed size, compressed size, local offset order.
+    private static ByteBuffer zip64Values(ByteBuffer extra) throws IOException {
+        while (extra.remaining() >= 4) {
+            int id = extra.getShort();
+            int bytes = Short.toUnsignedInt(extra.getShort());
+            check(bytes <= extra.remaining());
+            if (id == 1) {
+                extra.limit(extra.position() + bytes);
+                return extra;
+            }
+            extra.position(extra.position() + bytes);
+        }
+        throw new IOException("Missing ZIP64 extended information");
+    }
+
+    private static long nextSize(ByteBuffer extra) throws IOException {
+        check(extra.remaining() >= 8);
+        return extra.getLong();
     }
 
     /**
      * Publishes a validated sibling temporary file to its final destination.
      *
      * <p>An atomic replacement is attempted first. Filesystems that do not support
-     * {@link StandardCopyOption#ATOMIC_MOVE} fall back to a normal replacement.</p>
+     * {@link StandardCopyOption#ATOMIC_MOVE} fall back to a normal replacement.
+     * A failed non-atomic move can leave either path incomplete.</p>
      */
     private static void publishTempFile(
             Path tempOutput,
@@ -974,7 +1038,7 @@ public class OfficeHelper {
                     StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE
             );
-        } catch (IOException atomicMoveFailure) {
+        } catch (AtomicMoveNotSupportedException atomicMoveFailure) {
             Files.move(
                     tempOutput,
                     outputPath,
@@ -1010,60 +1074,59 @@ public class OfficeHelper {
      * Creates a ZIP archive from a file or directory.
      *
      * <p>This public utility is retained for backward compatibility. Office/EPUB
-     * conversion itself uses the dedicated streaming package pipeline above.</p>
+     * conversion itself uses the dedicated streaming package pipeline above.
+     * The destination must differ from the source. Destination and temporary
+     * file aliases are omitted from directory walks. A validated sibling file
+     * replaces the destination, with non-atomic fallback only when atomic moves
+     * are unsupported. A failed non-atomic move can leave either path incomplete.</p>
      *
      * @param sourcePath  file or directory to archive
      * @param zipFilePath destination ZIP file
      * @throws IOException              if ZIP creation fails
      * @throws IllegalArgumentException if {@code sourcePath} is neither a regular
-     *                                  file nor a directory
+     *                                  file nor a directory, or aliases the destination
      */
     public static void zip(
             Path sourcePath,
             Path zipFilePath
     ) throws IOException {
-        Path parentDir = zipFilePath.getParent();
-
-        if (parentDir != null) {
-            Files.createDirectories(parentDir);
+        if (!Files.isRegularFile(sourcePath) && !Files.isDirectory(sourcePath)) {
+            throw new IllegalArgumentException("Invalid archive source: " + sourcePath);
         }
-
-        try (OutputStream output = Files.newOutputStream(zipFilePath);
-             ZipOutputStream zos = new ZipOutputStream(output)) {
-
-            if (Files.isDirectory(sourcePath)) {
-                try (Stream<Path> paths = Files.walk(sourcePath)) {
-                    Iterator<Path> iterator = paths
-                            .filter(path -> !Files.isDirectory(path))
-                            .iterator();
-
-                    while (iterator.hasNext()) {
-                        Path path = iterator.next();
-                        Path relativePath = sourcePath.relativize(path);
-
-                        ZipEntry zipEntry = new ZipEntry(
-                                relativePath.toString().replace('\\', '/')
-                        );
-
-                        zos.putNextEntry(zipEntry);
-                        Files.copy(path, zos);
-                        zos.closeEntry();
+        Path destination = zipFilePath.toAbsolutePath();
+        if (sameFile(sourcePath, destination)) {
+            throw new IllegalArgumentException("ZIP destination aliases source");
+        }
+        try (TemporaryArchive candidate = new TemporaryArchive(destination)) {
+            candidate.write(zos -> {
+                if (Files.isDirectory(sourcePath)) {
+                    try (Stream<Path> paths = Files.walk(sourcePath)) {
+                        Iterator<Path> files = paths.iterator();
+                        while (files.hasNext()) {
+                            Path file = files.next();
+                            if (!Files.isDirectory(file) && !sameFile(file, candidate.path)
+                                    && !sameFile(file, destination)) {
+                                addFile(zos, file, sourcePath.relativize(file));
+                            }
+                        }
                     }
+                } else {
+                    addFile(zos, sourcePath, sourcePath.getFileName());
                 }
-            } else if (Files.isRegularFile(sourcePath)) {
-                ZipEntry zipEntry = new ZipEntry(
-                        sourcePath.getFileName().toString()
-                );
-
-                zos.putNextEntry(zipEntry);
-                Files.copy(sourcePath, zos);
-                zos.closeEntry();
-            } else {
-                throw new IllegalArgumentException(
-                        "Source path must be a file or a directory: " + sourcePath
-                );
-            }
+                return 0;
+            });
+            candidate.publish(destination);
         }
+    }
+
+    private static boolean sameFile(Path file, Path other) throws IOException {
+        return Files.exists(other) && Files.isSameFile(file, other);
+    }
+
+    private static void addFile(ZipOutputStream zip, Path file, Path name) throws IOException {
+        zip.putNextEntry(new ZipEntry(name.toString().replace('\\', '/')));
+        Files.copy(file, zip);
+        zip.closeEntry();
     }
 
     /**
